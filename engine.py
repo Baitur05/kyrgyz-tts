@@ -3,6 +3,15 @@ import os, sys, re, time, threading, subprocess, typing, collections, functools
 
 sys.path[:0] = [os.path.join(os.path.dirname(os.path.abspath(__file__)), "stubs"), os.path.dirname(os.path.abspath(__file__))]
 
+# espeak-ng из pip (espeakng-loader), без apt; если пакета нет — системный espeak-ng
+try:
+    import espeakng_loader
+    os.environ.setdefault("PHONEMIZER_ESPEAK_LIBRARY", espeakng_loader.get_library_path())
+    os.environ.setdefault("ESPEAK_DATA_PATH", espeakng_loader.get_data_path())
+except ImportError:
+    pass
+
+import numpy as np
 import torch
 from omegaconf import DictConfig, ListConfig
 from omegaconf.base import ContainerMetadata, Metadata
@@ -49,8 +58,25 @@ def normalize(text: str) -> str:
 
 
 
+def _encode_mp3(wav) -> bytes:
+    """float32 [-1..1] → mp3 64 кбит/с. Громкость: RMS к −18 dBFS, пик не выше −1.5 dBFS."""
+    wav = np.asarray(wav, dtype=np.float32)
+    rms = float(np.sqrt(np.mean(wav ** 2))) or 1e-9
+    gain = min(10 ** (-18 / 20) / rms, 10 ** (-1.5 / 20) / (float(np.abs(wav).max()) or 1e-9))
+    pcm = (np.clip(wav * gain, -1, 1) * 32767).astype("<i2").tobytes()
+    try:
+        import lameenc
+        enc = lameenc.Encoder()
+        enc.set_bit_rate(64); enc.set_in_sample_rate(SR); enc.set_channels(1); enc.set_quality(2)
+        return enc.encode(pcm) + enc.flush()
+    except ImportError:
+        return subprocess.run(
+            ["ffmpeg", "-loglevel", "error", "-f", "s16le", "-ar", str(SR), "-ac", "1", "-i", "pipe:0",
+             "-b:a", "64k", "-f", "mp3", "pipe:1"], input=pcm, capture_output=True, check=True).stdout
+
+
 def synth_mp3(text: str, rate: float = 1.0) -> bytes:
-    """Текст → mp3 (24 кГц, 64 кбит/с, нормализованная громкость)."""
+    """Текст → mp3 (22 кГц, 64 кбит/с, выровненная громкость)."""
     text = normalize(text)
     if not text:
         raise ValueError("empty text")
@@ -59,8 +85,4 @@ def synth_mp3(text: str, rate: float = 1.0) -> bytes:
         out = model.synthesise(x["x"], x["x_lengths"], n_timesteps=10, temperature=0.667,
                                spks=None, length_scale=1.0 / rate)
         wav = to_waveform(out["mel"], vocoder, denoiser).numpy()
-    pcm = (wav.clip(-1, 1) * 32767).astype("<i2").tobytes()
-    return subprocess.run(
-        ["ffmpeg", "-loglevel", "error", "-f", "s16le", "-ar", str(SR), "-ac", "1", "-i", "pipe:0",
-         "-af", "loudnorm=I=-16:TP=-1.5", "-ar", "24000", "-b:a", "64k", "-f", "mp3", "pipe:1"],
-        input=pcm, capture_output=True, check=True).stdout
+    return _encode_mp3(wav)

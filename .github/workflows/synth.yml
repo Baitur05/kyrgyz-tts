@@ -29,9 +29,6 @@ jobs:
       - name: Check pending
         id: check
         run: python worker.py --check
-      - name: System packages
-        if: steps.check.outputs.pending != '0'
-        run: sudo apt-get update -q && sudo apt-get install -y -q espeak-ng ffmpeg
       - uses: actions/cache@v4
         if: steps.check.outputs.pending != '0'
         with:
