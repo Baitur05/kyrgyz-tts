@@ -21,6 +21,7 @@ jobs:
       KY_WORKER_KEY: ${{ secrets.KY_WORKER_KEY }}
       MODEL_DIR: ${{ github.workspace }}/models
       TIME_BUDGET_SEC: "2400"
+      TTS_THREADS: "4"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

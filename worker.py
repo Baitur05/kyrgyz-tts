@@ -3,6 +3,7 @@
 env: SITE_URL (https://intellect-call.vercel.app), KY_WORKER_KEY, MODEL_DIR, TIME_BUDGET_SEC
 """
 import base64, json, os, sys, time, urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 SITE = os.environ["SITE_URL"].rstrip("/")
 KEY = os.environ["KY_WORKER_KEY"]
@@ -29,6 +30,8 @@ def main():
         return
     from engine import synth_mp3  # тяжёлый импорт только когда есть работа
     t0, ok, fail = time.time(), 0, 0
+    pool = ThreadPoolExecutor(max_workers=4)  # загрузка идёт параллельно с синтезом
+    uploads = []
     for it in jobs["items"]:
         if time.time() - t0 > BUDGET:
             print("time budget reached"); break
@@ -38,12 +41,16 @@ def main():
         rate = min(1.6, max(0.6, float(it["r"]) / 0.9))
         try:
             mp3 = synth_mp3(text, rate)
-            call("POST", {"n": it["n"], "t": it["t"], "r": it["r"], "b64": base64.b64encode(mp3).decode()})
-            ok += 1
-            print(f"ok  {text}")
         except Exception as e:  # noqa: BLE001
-            fail += 1
-            print(f"ERR {text}: {e}")
+            fail += 1; print(f"ERR {text}: {e}"); continue
+        body = {"n": it["n"], "t": it["t"], "r": it["r"], "b64": base64.b64encode(mp3).decode()}
+        uploads.append((text, pool.submit(call, "POST", body)))
+    for text, fut in uploads:
+        try:
+            fut.result(); ok += 1; print(f"ok  {text}")
+        except Exception as e:  # noqa: BLE001
+            fail += 1; print(f"ERR upload {text}: {e}")
+    pool.shutdown()
     print(f"done ok={ok} fail={fail} in {time.time() - t0:.0f}s")
     if fail and not ok:
         sys.exit(1)
