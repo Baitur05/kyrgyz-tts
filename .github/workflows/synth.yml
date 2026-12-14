@@ -1,0 +1,53 @@
+name: synth
+# Кыргызская озвучка для intellect-call: раз в час и по кнопке «Run workflow».
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 * * * *"
+concurrency:
+  group: synth
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  synth:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      SITE_URL: ${{ vars.SITE_URL || 'https://intellect-call.vercel.app' }}
+      KY_WORKER_KEY: ${{ secrets.KY_WORKER_KEY }}
+      MODEL_DIR: ${{ github.workspace }}/models
+      TIME_BUDGET_SEC: "2400"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Check pending
+        id: check
+        run: python worker.py --check
+      - name: System packages
+        if: steps.check.outputs.pending != '0'
+        run: sudo apt-get update -q && sudo apt-get install -y -q espeak-ng ffmpeg
+      - uses: actions/cache@v4
+        if: steps.check.outputs.pending != '0'
+        with:
+          path: |
+            ~/.cache/pip
+            models
+          key: akylai-v1-${{ hashFiles('requirements.txt') }}
+      - name: Python packages
+        if: steps.check.outputs.pending != '0'
+        run: |
+          pip install torch==2.5.1 --index-url https://download.pytorch.org/whl/cpu
+          pip install -r requirements.txt
+          cd matcha/utils/monotonic_align && python -c "from setuptools import setup, Extension; from Cython.Build import cythonize; import numpy, sys; sys.argv=['x','build_ext','--inplace']; setup(ext_modules=cythonize([Extension('core',['core.pyx'],include_dirs=[numpy.get_include()])]))"
+      - name: Model weights (AkylAI tts-mini, MIT)
+        if: steps.check.outputs.pending != '0'
+        run: |
+          mkdir -p models
+          [ -f models/akyl_ai.ckpt ] || curl -fsSL -o models/akyl_ai.ckpt https://github.com/Akyl-AI/tts-mini/releases/download/AkylAI-TTS/checkpoint_epoch.499.ckpt
+          [ -f models/generator_v1 ] || curl -fsSL -o models/generator_v1 https://github.com/Akyl-AI/tts-mini/releases/download/AkylAI-TTS/generator_v1
+      - name: Synthesize
+        if: steps.check.outputs.pending != '0'
+        run: python worker.py
