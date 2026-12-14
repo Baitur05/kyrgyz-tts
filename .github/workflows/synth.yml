@@ -2,6 +2,9 @@ name: synth
 # Кыргызская озвучка для intellect-call: раз в час и по кнопке «Run workflow».
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["worker.py", "engine.py", "requirements.txt", ".github/workflows/synth.yml"]
   schedule:
     - cron: "17 * * * *"
 concurrency:
