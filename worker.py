@@ -1,5 +1,7 @@
 """Пакетная озвучка для сайта оповещения: берёт с сайта фразы без аудио, синтезирует, загружает.
 
+Фразы приходят с сайта: имена, хвосты ru/en (английский — кириллицей) и полные кыргызские фразы.
+
 env: SITE_URL (https://intellect-call.vercel.app), KY_WORKER_KEY, MODEL_DIR, TIME_BUDGET_SEC
 """
 import base64, json, os, sys, time, urllib.request
